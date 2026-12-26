@@ -14,6 +14,13 @@ struct Settings {
     bool  dither = true;
     bool  vsync = false;        // SyncInterval 0/1
     bool  counter = true;
+    bool  hudAuto = true;
+    float hudSense = 0.35f;     // tolerancia: maior = protege HUD translucida
+    float crosshair = 0.04f;
+    float corners = 0.15f;
+    float topBand = 0.0f;
+    float bottomBand = 0.0f;
+    bool  showMask = false;     // depuracao, nao e salvo
 };
 
 inline std::wstring IniPath() {
@@ -28,6 +35,8 @@ template <class F> void ForEachSetting(Settings& s, F f) {
     f(L"sceneCut", s.sceneCut); f(L"upscale", s.upscale); f(L"samples", s.samples);
     f(L"radius", s.radius); f(L"antiGhost", s.antiGhost); f(L"dither", s.dither);
     f(L"vsync", s.vsync); f(L"counter", s.counter);
+    f(L"hudAuto", s.hudAuto); f(L"hudSense", s.hudSense); f(L"crosshair", s.crosshair);
+    f(L"corners", s.corners); f(L"topBand", s.topBand); f(L"bottomBand", s.bottomBand);
 }
 
 inline bool SaveSettings(Settings s) {

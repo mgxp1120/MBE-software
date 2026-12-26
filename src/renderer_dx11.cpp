@@ -7,6 +7,7 @@ struct alignas(16) Constants {
     float srcTexel[2], lumaTexel[2];
     float strength, sharpness, sceneCut; UINT frameIndex;
     UINT upscaleMode, samples, flags; int radius;
+    float hudThreshold, crosshair, corners, topBand, bottomBand, pad[3];
 };
 
 ComPtr<ID3DBlob> Compile(const void* code, size_t size, const char* entry, const char* target,
@@ -58,7 +59,8 @@ bool Renderer::Init(HWND hwnd, std::string& error) {
         auto b = Compile(code, size, entry, "ps_5_0", error);
         return b && SUCCEEDED(device->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &ps));
     };
-    if (!pixel("PSLuma", psLuma) || !pixel("PSMotion", psMotion) || !pixel("PSMedian", psMedian) ||
+    if (!pixel("PSLuma", psLuma) || !pixel("PSHud", psHud) || !pixel("PSMask", psMask) ||
+        !pixel("PSCoarse", psCoarse) || !pixel("PSRefine", psRefine) || !pixel("PSMedian", psMedian) ||
         !pixel("PSResidual", psResidual) || !pixel("PSBlur", psBlur) ||
         !pixel("PSUpscale", psUpscale) || !pixel("PSCas", psCas)) return false;
 
@@ -110,8 +112,11 @@ void Renderer::PushFrame(const CapturedFrame& f) {
     bool ok = true;
     for (int i = 0; i < 2; i++) {
         ok &= Make(src[i], w, h, DXGI_FORMAT_B8G8R8A8_UNORM);
-        ok &= Make(luma[i], std::max(w / 4, 16u), std::max(h / 4, 16u), DXGI_FORMAT_R8_UNORM, 3);
+        ok &= Make(luma[i], std::max(w / 4, 16u), std::max(h / 4, 16u), DXGI_FORMAT_R8G8_UNORM, 3);
+        ok &= Make(hud[i], std::max(w / 2, 32u), std::max(h / 2, 32u), DXGI_FORMAT_R8_UNORM);
     }
+    ok &= Make(hudMask, std::max(w / 2, 32u), std::max(h / 2, 32u), DXGI_FORMAT_R8_UNORM);
+    ok &= Make(mvCoarse, std::max(w / 16, 4u), std::max(h / 16, 4u), DXGI_FORMAT_R16G16B16A16_FLOAT);
     ok &= Make(mvRaw, std::max(w / 8, 8u), std::max(h / 8, 8u), DXGI_FORMAT_R16G16B16A16_FLOAT);
     ok &= Make(mv, mvRaw.w, mvRaw.h, DXGI_FORMAT_R16G16B16A16_FLOAT);
     ok &= Make(residual, 64, 64, DXGI_FORMAT_R16_FLOAT, 7);
@@ -120,20 +125,60 @@ void Renderer::PushFrame(const CapturedFrame& f) {
     D3D11_BOX box{ (UINT)f.crop.left, (UINT)f.crop.top, 0, (UINT)f.crop.right, (UINT)f.crop.bottom, 1 };
     ctx->CopySubresourceRegion(src[cur].tex.Get(), 0, 0, 0, 0, f.texture, 0, &box);
     frames++; frameIndex++;
+    if (frames == 1) { // historico de HUD comeca zerado
+        const float zero[4] = {};
+        for (auto& t : hud) ctx->ClearRenderTargetView(t.rtv.Get(), zero);
+        blurValid = false;
+    }
 }
 
 void Renderer::Pass(ID3D11PixelShader* ps, ID3D11RenderTargetView* rtv, D3D11_VIEWPORT vp,
                     ID3D11ShaderResourceView* a, ID3D11ShaderResourceView* b,
-                    ID3D11ShaderResourceView* c, ID3D11ShaderResourceView* d) {
-    ID3D11ShaderResourceView* srvs[4] = { a, b, c, d };
-    ID3D11ShaderResourceView* none[4] = {};
-    ctx->PSSetShaderResources(0, 4, none);
+                    ID3D11ShaderResourceView* c, ID3D11ShaderResourceView* d,
+                    ID3D11ShaderResourceView* e) {
+    ID3D11ShaderResourceView* srvs[5] = { a, b, c, d, e };
+    ID3D11ShaderResourceView* none[5] = {};
+    ctx->PSSetShaderResources(0, 5, none);
     ctx->OMSetRenderTargets(1, &rtv, nullptr);
     ctx->RSSetViewports(1, &vp);
-    ctx->PSSetShaderResources(0, 4, srvs);
+    ctx->PSSetShaderResources(0, 5, srvs);
     ctx->PSSetShader(ps, nullptr, 0);
     ctx->Draw(3, 0);
-    ctx->PSSetShaderResources(0, 4, none);
+    ctx->PSSetShaderResources(0, 5, none);
+}
+
+static D3D11_VIEWPORT Full(const Target& x) { return { 0, 0, (float)x.w, (float)x.h, 0, 1 }; }
+
+// Roda uma unica vez por quadro capturado
+void Renderer::Process(const Settings& s) {
+    blurValid = false;
+    if (!s.effects || frames < 2 || (s.blur <= 0 && !s.showMask)) return;
+    UINT prev = cur ^ 1;
+    if (s.hudAuto)
+        Pass(psHud.Get(), hud[cur].rtv.Get(), Full(hud[cur]),
+             src[cur].srv.Get(), src[prev].srv.Get(), hud[prev].srv.Get());
+    Pass(psMask.Get(), hudMask.rtv.Get(), Full(hudMask), hud[cur].srv.Get());
+
+    auto lumaPass = [&](UINT i, UINT id) {
+        Pass(psLuma.Get(), luma[i].rtv.Get(), Full(luma[i]), src[i].srv.Get(), hudMask.srv.Get());
+        ctx->OMSetRenderTargets(0, nullptr, nullptr);
+        ctx->GenerateMips(luma[i].srv.Get());
+        lumaFrame[i] = id;
+    };
+    if (lumaFrame[prev] != frameIndex - 1) lumaPass(prev, frameIndex - 1); // normalmente reaproveitada
+    lumaPass(cur, frameIndex);
+
+    Pass(psCoarse.Get(), mvCoarse.rtv.Get(), Full(mvCoarse), luma[cur].srv.Get(), luma[prev].srv.Get());
+    Pass(psRefine.Get(), mvRaw.rtv.Get(), Full(mvRaw),
+         luma[cur].srv.Get(), luma[prev].srv.Get(), mvCoarse.srv.Get());
+    Pass(psMedian.Get(), mv.rtv.Get(), Full(mv), mvRaw.srv.Get());
+    Pass(psResidual.Get(), residual.rtv.Get(), Full(residual),
+         luma[cur].srv.Get(), luma[prev].srv.Get(), mv.srv.Get());
+    ctx->OMSetRenderTargets(0, nullptr, nullptr);
+    ctx->GenerateMips(residual.srv.Get());
+    Pass(psBlur.Get(), blurred.rtv.Get(), Full(blurred), src[cur].srv.Get(), src[prev].srv.Get(),
+         mv.srv.Get(), residual.srv.Get(), hudMask.srv.Get());
+    blurValid = true;
 }
 
 void Renderer::BeginFrame() {
@@ -142,11 +187,11 @@ void Renderer::BeginFrame() {
     ctx->ClearRenderTargetView(back.Get(), black);
 }
 
-void Renderer::RenderEffects(const Settings& s) {
+void Renderer::RenderEffects(const Settings& s, bool newFrame) {
     if (!frames || !src[cur].tex) return;
     ReadTimers();
     Timer& t = timers[timer];
-    bool timing = !t.pending && t.disjoint;
+    bool timing = newFrame && !t.pending && t.disjoint;
     if (timing) { ctx->Begin(t.disjoint.Get()); ctx->End(t.begin.Get()); }
 
     ctx->IASetInputLayout(nullptr);
@@ -162,40 +207,31 @@ void Renderer::RenderEffects(const Settings& s) {
     c.strength = s.blur; c.sharpness = s.sharpness; c.sceneCut = s.sceneCut;
     c.frameIndex = frameIndex; c.upscaleMode = s.upscale;
     c.samples = std::clamp(s.samples, 4, 16); c.radius = std::clamp(s.radius, 2, 7);
-    c.flags = (s.antiGhost ? 1u : 0u) | (s.dither ? 2u : 0u);
+    c.flags = (s.antiGhost ? 1u : 0u) | (s.dither ? 2u : 0u) |
+              (s.showMask ? 4u : 0u) | (s.hudAuto ? 8u : 0u);
+    c.hudThreshold = 0.008f + std::clamp(s.hudSense, 0.f, 1.f) * 0.07f;
+    c.crosshair = s.crosshair; c.corners = s.corners;
+    c.topBand = s.topBand; c.bottomBand = s.bottomBand;
     ctx->UpdateSubresource(cb.Get(), 0, nullptr, &c, 0, 0);
     ctx->PSSetConstantBuffers(0, 1, cb.GetAddressOf());
 
-    auto full = [](const Target& x) { return D3D11_VIEWPORT{ 0, 0, (float)x.w, (float)x.h, 0, 1 }; };
-    auto lumaPass = [&](UINT i) {
-        Pass(psLuma.Get(), luma[i].rtv.Get(), full(luma[i]), src[i].srv.Get());
-        ctx->OMSetRenderTargets(0, nullptr, nullptr);
-        ctx->GenerateMips(luma[i].srv.Get());
-    };
-
-    ID3D11ShaderResourceView* image = src[cur].srv.Get();
-    if (s.effects && s.blur > 0 && frames >= 2) {
-        UINT prev = cur ^ 1;
-        // Recalcula as duas lumas: custo baixo e evita historico velho ao religar efeitos
-        lumaPass(prev); lumaPass(cur);
-        Pass(psMotion.Get(), mvRaw.rtv.Get(), full(mvRaw), luma[cur].srv.Get(), luma[prev].srv.Get());
-        Pass(psMedian.Get(), mv.rtv.Get(), full(mv), mvRaw.srv.Get());
-        Pass(psResidual.Get(), residual.rtv.Get(), full(residual),
-             luma[cur].srv.Get(), luma[prev].srv.Get(), mv.srv.Get());
-        ctx->OMSetRenderTargets(0, nullptr, nullptr);
-        ctx->GenerateMips(residual.srv.Get());
-        Pass(psBlur.Get(), blurred.rtv.Get(), full(blurred),
-             src[cur].srv.Get(), src[prev].srv.Get(), mv.srv.Get(), residual.srv.Get());
-        image = blurred.srv.Get();
-    }
+    if (newFrame) Process(s);
+    ID3D11ShaderResourceView* image =
+        s.effects && blurValid ? blurred.srv.Get() : src[cur].srv.Get();
 
     // Mantem a proporcao (barras pretas se necessario)
     float scale = std::min((float)outW / src[cur].w, (float)outH / src[cur].h);
     UINT dw = std::max(1u, (UINT)(src[cur].w * scale)), dh = std::max(1u, (UINT)(src[cur].h * scale));
     D3D11_VIEWPORT dst{ (float)((outW - dw) / 2), (float)((outH - dh) / 2), (float)dw, (float)dh, 0, 1 };
-    if (!s.effects && c.upscaleMode) { c.upscaleMode = 0; ctx->UpdateSubresource(cb.Get(), 0, nullptr, &c, 0, 0); }
-    if (s.effects && s.sharpness > 0 && Make(scaled, dw, dh, DXGI_FORMAT_B8G8R8A8_UNORM)) {
-        Pass(psUpscale.Get(), scaled.rtv.Get(), full(scaled), image);
+    bool native = dw == src[cur].w && dh == src[cur].h; // sem escala: pula o upscaling
+    bool cas = s.effects && s.sharpness > 0 && !s.showMask;
+    if ((native || !s.effects) && c.upscaleMode) {
+        c.upscaleMode = 0; ctx->UpdateSubresource(cb.Get(), 0, nullptr, &c, 0, 0);
+    }
+    if (cas && native) {
+        Pass(psCas.Get(), back.Get(), dst, image);
+    } else if (cas && Make(scaled, dw, dh, DXGI_FORMAT_B8G8R8A8_UNORM)) {
+        Pass(psUpscale.Get(), scaled.rtv.Get(), Full(scaled), image);
         Pass(psCas.Get(), back.Get(), dst, scaled.srv.Get());
     } else {
         Pass(psUpscale.Get(), back.Get(), dst, image);

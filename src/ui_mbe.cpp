@@ -35,7 +35,7 @@ UiActions DrawPanel(Settings& s, const UiState& st) {
     float width = st.capturing ? std::min(380.f * io.FontGlobalScale, io.DisplaySize.x) : io.DisplaySize.x;
     ImGui::SetNextWindowPos(ImVec2(0, 0));
     ImGui::SetNextWindowSize(ImVec2(width, io.DisplaySize.y));
-    ImGui::Begin("##mbe", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove);
+    ImGui::Begin("##mbe", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove);
     ImGui::PushItemWidth(-ImGui::CalcTextSize("Sensib. de corte ").x);
 
     ImGui::TextColored(kYellow, "MBE");
@@ -50,9 +50,18 @@ UiActions DrawPanel(Settings& s, const UiState& st) {
     ImGui::Checkbox("Efeitos ligados", &s.effects);
     float pct = s.blur * 100;
     if (ImGui::SliderFloat("Intensidade", &pct, 0, 100, "%.0f%%")) s.blur = pct / 100;
-    ImGui::Checkbox("Anti-ghosting / HUD", &s.antiGhost);
+    ImGui::Checkbox("Anti-ghosting", &s.antiGhost);
     ImGui::Checkbox("Dithering temporal", &s.dither);
     ImGui::SliderFloat("Sensib. de corte", &s.sceneCut, 0.04f, 0.30f, "%.2f");
+
+    Section("PROTECAO DE HUD");
+    ImGui::Checkbox("Detectar HUD sozinho", &s.hudAuto);
+    ImGui::SliderFloat("Tolerancia", &s.hudSense, 0, 1, "%.2f");
+    ImGui::SliderFloat("Mira", &s.crosshair, 0, 0.15f, "%.2f");
+    ImGui::SliderFloat("Cantos", &s.corners, 0, 0.35f, "%.2f");
+    ImGui::SliderFloat("Faixa de cima", &s.topBand, 0, 0.3f, "%.2f");
+    ImGui::SliderFloat("Faixa de baixo", &s.bottomBand, 0, 0.3f, "%.2f");
+    ImGui::Checkbox("Mostrar mascara (vermelho)", &s.showMask);
 
     Section("IMAGEM");
     ImGui::Combo("Upscaling", &s.upscale, "Bilinear\0Catmull-Rom\0");

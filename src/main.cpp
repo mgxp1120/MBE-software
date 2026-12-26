@@ -127,7 +127,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         lastDraw = now; redraw = false;
 
         renderer.BeginFrame();
-        if (capturing) renderer.RenderEffects(settings);
+        if (capturing) renderer.RenderEffects(settings, newFrame);
 
         ImGui_ImplDX11_NewFrame(); ImGui_ImplWin32_NewFrame(); ImGui::NewFrame();
         UiActions actions;

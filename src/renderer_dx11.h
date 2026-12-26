@@ -22,7 +22,7 @@ public:
     void PushFrame(const CapturedFrame& frame); // Frame(t) vira Frame(t-1)
     void ResetHistory() { frames = 0; }
     void BeginFrame();                          // espera a fila e limpa a tela
-    void RenderEffects(const Settings& s);
+    void RenderEffects(const Settings& s, bool newFrame);
     void BindBackBuffer() { ctx->OMSetRenderTargets(1, back.GetAddressOf(), nullptr); }
     void Present(bool vsync);
     float GpuMs() const { return gpuMs; }
@@ -32,7 +32,9 @@ private:
     bool Make(Target& t, UINT w, UINT h, DXGI_FORMAT f, UINT mips = 1);
     void Pass(ID3D11PixelShader* ps, ID3D11RenderTargetView* rtv, D3D11_VIEWPORT vp,
               ID3D11ShaderResourceView* a, ID3D11ShaderResourceView* b = nullptr,
-              ID3D11ShaderResourceView* c = nullptr, ID3D11ShaderResourceView* d = nullptr);
+              ID3D11ShaderResourceView* c = nullptr, ID3D11ShaderResourceView* d = nullptr,
+              ID3D11ShaderResourceView* e = nullptr);
+    void Process(const Settings& s);
     void ReadTimers();
 
     ComPtr<ID3D11Device> device;
@@ -41,10 +43,12 @@ private:
     ComPtr<ID3D11RenderTargetView> back;
     HANDLE waitable = nullptr;
     ComPtr<ID3D11VertexShader> vs;
-    ComPtr<ID3D11PixelShader> psLuma, psMotion, psMedian, psResidual, psBlur, psUpscale, psCas;
+    ComPtr<ID3D11PixelShader> psHud, psMask, psLuma, psCoarse, psRefine, psMedian, psResidual, psBlur, psUpscale, psCas;
     ComPtr<ID3D11Buffer> cb;
     ComPtr<ID3D11SamplerState> sampler;
-    Target src[2], luma[2], mvRaw, mv, residual, blurred, scaled;
+    bool blurValid = false;
+    UINT lumaFrame[2] = {};
+    Target src[2], luma[2], hud[2], hudMask, mvCoarse, mvRaw, mv, residual, blurred, scaled;
     struct Timer { ComPtr<ID3D11Query> disjoint, begin, end; bool pending = false; } timers[4];
     UINT outW = 0, outH = 0, cur = 0, frames = 0, frameIndex = 0, timer = 0;
     float gpuMs = 0;
