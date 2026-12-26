@@ -17,7 +17,7 @@ jobs:
                  Sort-Object FullName | Select-Object -Last 1
           & $fxc.FullName /nologo /T vs_5_0 /E VSMain shaders\mbe.hlsl /Fo NUL
           if ($LASTEXITCODE) { exit 1 }
-          foreach ($e in "PSLuma","PSMotion","PSMedian","PSResidual","PSBlur","PSUpscale","PSCas") {
+          foreach ($e in "PSHud","PSMask","PSLuma","PSCoarse","PSRefine","PSMedian","PSResidual","PSBlur","PSUpscale","PSCas") {
             & $fxc.FullName /nologo /T ps_5_0 /E $e shaders\mbe.hlsl /Fo NUL
             if ($LASTEXITCODE) { exit 1 }
           }
