@@ -1,0 +1,2 @@
+// Embute o HLSL dentro do .exe (compilado em tempo de execucao pelo d3dcompiler_47 do Windows)
+MBE_HLSL RCDATA "mbe.hlsl"
